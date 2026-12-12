@@ -65,7 +65,8 @@
   .hours button small { display: block; font-size: .72rem; }
   .picked { font-weight: bold; font-size: 1.1rem; margin: .5rem 0; min-height: 1.4em; }
   label { display: block; margin: .5rem 0 .2rem; font-size: .9rem; }
-  input, select { width: 100%; font-size: 1rem; padding: .4rem; border: 1px solid #bbb; border-radius: 6px; background: #fff; font-family: inherit; }
+  textarea { resize: vertical; line-height: 1.4; }
+  input, select, textarea { width: 100%; font-size: 1rem; padding: .4rem; border: 1px solid #bbb; border-radius: 6px; background: #fff; font-family: inherit; }
   .row-btns { display: flex; gap: .4rem; margin-top: .6rem; }
   .row-btns button { flex: 1; }
 
@@ -135,6 +136,8 @@
     <input id="f-people" type="number" inputmode="numeric" min="1" max="300">
     <label for="f-phone">電話番号</label>
     <input id="f-phone" type="tel" inputmode="tel" maxlength="20" autocomplete="tel">
+    <label for="f-note">備考（任意）</label>
+    <textarea id="f-note" maxlength="200" rows="3" placeholder="例：机を並べたい、駐車場を使いたい など"></textarea>
     <div class="row-btns">
       <button id="f-submit" class="primary">仮予約する</button>
     </div>
@@ -178,12 +181,14 @@
         <div><label for="a-phone">電話番号</label><input id="a-phone" type="tel" inputmode="tel" maxlength="20"></div>
       </div>
     </div>
-    <label for="a-memo">メモ（任意）</label>
+    <label for="a-note">備考（任意）</label>
+    <textarea id="a-note" maxlength="200" rows="2"></textarea>
+    <label for="a-memo">担当者メモ（任意・担当者だけが見る）</label>
     <input id="a-memo" maxlength="100">
     <div class="row-btns"><button id="a-submit" class="primary">登録する</button></div>
   </div>
   <div id="pane-print" class="hidden">
-    <p class="note">1か月分の予定表を、前半（1〜15日）と後半（16日〜月末）の2ページ（A4横）のPDFにします。自治会館に貼り出す紙の予定表として印刷できます（電話番号は載りません）。</p>
+    <p class="note">1か月分の予定表を、前半（1〜15日）と後半（16日〜月末）の2ページ（A4横）のPDFにします。自治会館に貼り出す予定表として印刷できます（電話番号は載りません）。</p>
     <label for="p-month">月</label>
     <select id="p-month"></select>
     <div class="row-btns"><button id="p-submit" class="primary">PDFを作る</button></div>
@@ -472,9 +477,10 @@ async function submit() {
     purpose: $('f-purpose').value.trim(),
     people: $('f-people').value,
     phone: $('f-phone').value.trim(),
+    note: $('f-note').value.trim(),
   };
   if (!data.name || !data.purpose || !data.people || !data.phone) {
-    showMsg('すべての項目を入力してください。', true);
+    showMsg('氏名・用途・人数・電話番号を入力してください。', true);
     return;
   }
   const btn = $('f-submit');
@@ -483,6 +489,7 @@ async function submit() {
   try {
     const j = await post(data);
     closeDay();
+    $('f-note').value = '';
     applyState(j.state);
     showMsg(`仮予約を受け付けました。\n予約番号：${j.id}\n${label(data.date)} ${hh(data.start)}〜${hh(data.end)}\n確定したら公式LINEでお知らせします。`);
   } catch (e) {
@@ -609,7 +616,7 @@ function staffCard(r) {
   when.appendChild(route);
 
   const who = document.createElement('div');
-  who.textContent = r.name + (r.purpose ? `　${r.purpose}` : '') + (r.people ? `　${r.people}人` : '');
+  who.textContent = (r.purpose ? `${r.purpose}（${r.name}）` : r.name) + (r.people ? `　${r.people}人` : '');
 
   const sub = document.createElement('div');
   sub.className = 'sub';
@@ -621,6 +628,12 @@ function staffCard(r) {
   }
   if (r.created) sub.append(`　受付 ${r.created}`);
   card.append(when, who, sub);
+  if (r.note) {
+    const note = document.createElement('div');
+    note.className = 'sub';
+    note.textContent = '備考：' + r.note;
+    card.appendChild(note);
+  }
   if (r.memo) {
     const memo = document.createElement('div');
     memo.className = 'sub';
@@ -716,6 +729,7 @@ async function addReservation() {
     people: $('a-people').value,
     phone: $('a-phone').value.trim(),
     memo: $('a-memo').value.trim(),
+    note: $('a-note').value.trim(),
   };
   if (data.route !== '休館' && !data.name) { showMsg('氏名・団体名を入力してください。', true); return; }
   if (data.start >= data.end) { showMsg('終了は開始より後の時刻にしてください。', true); return; }
@@ -725,7 +739,7 @@ async function addReservation() {
     const j = await post(data);
     applyState(j.state);
     showMsg(`登録しました。予約番号：${j.id}\n${label(data.date)} ${hh(data.start)}〜${hh(data.end)}（${data.route}）`);
-    ['a-name', 'a-purpose', 'a-people', 'a-phone', 'a-memo'].forEach((id) => { $(id).value = ''; });
+    ['a-name', 'a-purpose', 'a-people', 'a-phone', 'a-memo', 'a-note'].forEach((id) => { $(id).value = ''; });
   } catch (e) {
     showMsg(e.message, true);
   } finally {
