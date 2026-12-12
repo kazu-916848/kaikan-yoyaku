@@ -4,80 +4,107 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>桜台自治会館 予約</title>
+<script>
+  // 文字の大きさ（前回選んだものを、画面が描かれる前に反映する）
+  (function () {
+    var size = 'l';
+    try { size = localStorage.getItem('kaikan_fs') || 'l'; } catch (e) {}
+    var px = { m: 17, l: 20, xl: 24 }[size] || 20;
+    document.documentElement.style.fontSize = px + 'px';
+    document.documentElement.className = 'fs-' + size;
+  })();
+</script>
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <style>
+  /* 文字の大きさはすべて rem（＝選んだ基本の大きさの何倍か）で決めている */
   * { box-sizing: border-box; }
+  html { font-size: 20px; -webkit-text-size-adjust: 100%; }
   body { margin: 0; font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
-         font-size: 16px; color: #222; background: #f5f5f5; }
-  header { background: #06c755; color: #fff; padding: 12px 16px; font-size: 18px; font-weight: bold; }
-  section { background: #fff; margin: 10px; padding: 12px; border-radius: 8px; }
-  h2 { font-size: 16px; margin: 0 0 8px; }
-  .note { font-size: 13px; color: #666; }
-  .hidden { display: none; }
-  button { font-size: 15px; padding: 8px 12px; border-radius: 6px; border: 1px solid #bbb; background: #fff; color: #222; }
+         font-size: 1rem; line-height: 1.5; color: #222; background: #f5f5f5; }
+  /* 見出しの帯と文字の切り替えは、どの大きさでも画面に収まるよう固定の大きさにする */
+  header { background: #06c755; color: #fff; padding: 8px 10px; display: flex; align-items: center; gap: 6px; }
+  header .title { font-size: 19px; font-weight: bold; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fs { display: flex; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; flex-shrink: 0; }
+  .fs button { font-size: 14px; padding: 3px 8px; border: 1px solid #fff; background: transparent; color: #fff; border-radius: 4px; }
+  .fs button.on { background: #fff; color: #06873b; font-weight: bold; }
+  .sync { font-size: .7rem; color: #666; text-align: right; margin: .3rem .7rem 0; min-height: 1em; }
+  section { background: #fff; margin: .5rem; padding: .6rem; border-radius: 8px; }
+  h2 { font-size: 1.05rem; margin: 0 0 .4rem; }
+  .note { font-size: .85rem; color: #666; }
+  .hidden { display: none !important; }
+  button { font-size: .95rem; padding: .4rem .6rem; border-radius: 6px; border: 1px solid #bbb; background: #fff; color: #222; font-family: inherit; }
   button:disabled { opacity: .5; }
-  button.primary { background: #06c755; color: #fff; border: none; width: 100%; padding: 12px; font-size: 16px; }
+  button.primary { background: #06c755; color: #fff; border: none; width: 100%; padding: .6rem; font-size: 1.05rem; font-weight: bold; }
 
   /* 色の意味 */
   .c-free { background: #8fd9a8; } .c-temp { background: #f5c26b; }
   .c-booked, .c-closed { background: #b5b5b5; } .c-out { background: #ececec; }
-  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: #555; margin-bottom: 8px; }
-  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -1px; margin-right: 3px; }
+  .legend { display: flex; flex-wrap: wrap; gap: .2rem .7rem; font-size: .8rem; color: #555; margin-bottom: .4rem; }
+  .legend i { display: inline-block; width: .8em; height: .8em; border-radius: 2px; vertical-align: -.05em; margin-right: 3px; }
 
   /* 2週間の一覧 */
-  .nav { display: flex; justify-content: space-between; margin-bottom: 8px; }
-  .day { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid #f0f0f0; }
+  .nav { display: flex; justify-content: space-between; gap: .4rem; margin-bottom: .4rem; }
+  .nav button { font-size: .85rem; }
+  .day { display: flex; align-items: center; gap: .3rem; padding: .3rem 0; border-bottom: 1px solid #f0f0f0; }
   .day.tap { cursor: pointer; }
   .day.active { background: #f0fbf4; }
-  .day .dl { width: 74px; font-size: 14px; white-space: nowrap; flex-shrink: 0; }
+  .day .dl, .scale .dl { width: 4.6em; white-space: nowrap; flex-shrink: 0; font-size: .9rem; }
   .bar { flex: 1; display: flex; gap: 1px; }
-  .bar span { flex: 1; height: 20px; }
+  .bar span { flex: 1; height: 1.2rem; }
   .bar span:first-child { border-radius: 3px 0 0 3px; } .bar span:last-child { border-radius: 0 3px 3px 0; }
-  .scale { display: flex; gap: 6px; } .scale .dl { width: 74px; flex-shrink: 0; }
-  .scale .bar span { height: auto; font-size: 10px; color: #888; overflow: visible; white-space: nowrap; }
+  .scale { display: flex; gap: .3rem; }
+  .scale .bar span { height: auto; font-size: .65rem; color: #888; overflow: visible; white-space: nowrap; }
   .sat { color: #1a62c9; } .sun { color: #d33; }
 
   /* 1日の時間選択 */
-  .hours { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .hours button { padding: 10px 4px; font-size: 15px; text-align: center; border: 1px solid #ccc; }
+  .hours { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; }
+  .hours button { padding: .45rem .1rem; font-size: .9rem; text-align: center; border: 1px solid #ccc; line-height: 1.25; white-space: nowrap; letter-spacing: -.02em; }
   .hours button.free { background: #e6f9ee; border-color: #8fd9a8; }
   .hours button.sel { background: #06c755; color: #fff; border-color: #06c755; font-weight: bold; }
   .hours button.busy { background: #f2f2f2; color: #999; }
-  .hours button small { display: block; font-size: 11px; }
-  .picked { font-weight: bold; font-size: 17px; margin: 10px 0; min-height: 1.4em; }
-  label { display: block; margin: 10px 0 4px; font-size: 14px; }
-  input { width: 100%; font-size: 16px; padding: 8px; border: 1px solid #bbb; border-radius: 6px; }
-  .row-btns { display: flex; gap: 8px; margin-top: 12px; }
+  .hours button small { display: block; font-size: .72rem; }
+  .picked { font-weight: bold; font-size: 1.1rem; margin: .5rem 0; min-height: 1.4em; }
+  label { display: block; margin: .5rem 0 .2rem; font-size: .9rem; }
+  input, select { width: 100%; font-size: 1rem; padding: .4rem; border: 1px solid #bbb; border-radius: 6px; background: #fff; font-family: inherit; }
+  .row-btns { display: flex; gap: .4rem; margin-top: .6rem; }
   .row-btns button { flex: 1; }
 
-  .msg { margin: 10px; padding: 10px; border-radius: 6px; display: none; white-space: pre-wrap; }
+  .msg { margin: .5rem; padding: .5rem; border-radius: 6px; display: none; white-space: pre-wrap; }
   .msg.ok { display: block; background: #e6f9ee; color: #06873b; }
   .msg.ng { display: block; background: #fdecec; color: #c62828; }
-  .mine-item { border-bottom: 1px solid #eee; padding: 8px 0; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .mine-item { border-bottom: 1px solid #eee; padding: .4rem 0; display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
   .mine-item:last-child { border-bottom: none; }
-  .badge { font-size: 12px; padding: 2px 6px; border-radius: 4px; margin-left: 4px; }
+  .mine-item button { flex-shrink: 0; font-size: .85rem; }
+  .badge { font-size: .75rem; padding: 1px 6px; border-radius: 4px; margin-left: 4px; white-space: nowrap; }
   .badge.temp { background: #fff3d6; } .badge.ok { background: #e6f9ee; color: #06873b; }
+
   /* 担当者メニュー */
   #staff { border: 2px solid #f0a040; }
-  .tabs { display: flex; gap: 4px; margin-bottom: 10px; }
-  .tabs button { flex: 1; padding: 8px 2px; font-size: 14px; }
+  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: .5rem; }
+  .fs-xl .tabs { grid-template-columns: 1fr 1fr; }
+  .tabs button { padding: .4rem .1rem; font-size: .85rem; white-space: nowrap; }
   .tabs button.on { background: #f0a040; color: #fff; border-color: #f0a040; font-weight: bold; }
-  .card { border: 1px solid #e3e3e3; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; font-size: 14px; }
-  .card .when { font-weight: bold; font-size: 15px; }
+  .card { border: 1px solid #e3e3e3; border-radius: 6px; padding: .4rem .5rem; margin-bottom: .4rem; font-size: .9rem; }
+  .card .when { font-weight: bold; font-size: 1rem; }
   .card .sub { color: #555; margin-top: 2px; }
   .card a { color: #1a62c9; }
-  .card .acts { display: flex; gap: 6px; margin-top: 8px; }
-  .card .acts button { flex: 1; padding: 8px 4px; font-size: 14px; }
+  .card .acts { display: flex; gap: .3rem; margin-top: .4rem; }
+  .card .acts button { flex: 1; padding: .4rem .2rem; font-size: .9rem; }
   .card .acts button.ok { background: #06c755; color: #fff; border: none; }
   .card .acts button.ng { color: #c62828; border-color: #e0a0a0; }
-  .route { font-size: 11px; padding: 1px 5px; border-radius: 3px; background: #eee; margin-left: 4px; }
-  select { width: 100%; font-size: 16px; padding: 8px; border: 1px solid #bbb; border-radius: 6px; background: #fff; }
-  .two { display: flex; gap: 8px; } .two > div { flex: 1; }
-  .linkbtn { background: none; border: none; color: #1a62c9; padding: 0; font-size: 13px; text-decoration: underline; }
+  .route { font-size: .7rem; padding: 1px 5px; border-radius: 3px; background: #eee; margin-left: 4px; font-weight: normal; }
+  .two { display: flex; gap: .4rem; } .two > div { flex: 1; min-width: 0; }
+  .linkbtn { background: none; border: none; color: #1a62c9; padding: 0; font-size: .85rem; text-decoration: underline; }
 </style>
 </head>
 <body>
-<header>桜台自治会館 予約</header>
+<header>
+  <div class="title">桜台自治会館 予約</div>
+  <div class="fs">文字
+    <button data-fs="m">中</button><button data-fs="l">大</button><button data-fs="xl">特大</button>
+  </div>
+</header>
+<div class="sync" id="sync"></div>
 <div id="msg" class="msg"></div>
 
 <section id="calendar">
@@ -95,7 +122,7 @@
 
 <section id="dayview" class="hidden">
   <h2 id="day-title"></h2>
-  <p class="note">使い始める時間を押し、続けて最後の時間を押してください。<br>（1時間だけなら1回押すだけ）</p>
+  <p class="note">使い始める時間を押し、続けて最後の時間を押してください。（1時間だけなら1回押すだけ）</p>
   <div class="hours" id="hours"></div>
   <div class="picked" id="picked"></div>
 
@@ -124,12 +151,12 @@
 <section id="staff" class="hidden">
   <h2>担当者メニュー <span id="staff-name" class="note"></span></h2>
   <div class="tabs">
-    <button id="tab-pending" class="on">仮予約 <span id="pending-count"></span></button>
+    <button id="tab-pending" class="on">仮予約<span id="pending-count"></span></button>
     <button id="tab-upcoming">確定済み</button>
     <button id="tab-add">登録</button>
     <button id="tab-print">予定表</button>
   </div>
-  <div id="pane-pending"></div>
+  <div id="pane-pending"><p class="note">読み込み中…</p></div>
   <div id="pane-upcoming" class="hidden"></div>
   <div id="pane-add" class="hidden">
     <p class="note">紙・電話で受けた予約や休館日を登録します（「確定」として登録されます）。</p>
@@ -156,7 +183,7 @@
     <div class="row-btns"><button id="a-submit" class="primary">登録する</button></div>
   </div>
   <div id="pane-print" class="hidden">
-    <p class="note">1か月分の予定表をA4横のPDFにします。自治会館に貼り出す紙の予定表として印刷できます（電話番号は載りません）。</p>
+    <p class="note">1か月分の予定表を、前半（1〜15日）と後半（16日〜月末）の2ページ（A4横）のPDFにします。自治会館に貼り出す紙の予定表として印刷できます（電話番号は載りません）。</p>
     <label for="p-month">月</label>
     <select id="p-month"></select>
     <div class="row-btns"><button id="p-submit" class="primary">PDFを作る</button></div>
@@ -188,6 +215,7 @@ const GAS_URL = 'https://script.google.com/macros/s/AKfycbxsM-kbSBSXusyGRjd0B-pj
 // ▲▲ ここまで ▲▲
 
 const DAYS = 14;
+const CACHE_KEY = 'kaikan_state_v1';
 const STATE_TEXT = { free: '空き', temp: '仮予約あり', booked: '予約済み', closed: '休館', out: '受付外' };
 
 let idToken = null;
@@ -197,6 +225,8 @@ let info = null;        // 開館時刻など（open, close, maxHours）
 let dayMap = {};        // 日付 → 時間ごとの状態
 let curDate = null;     // 選択中の日
 let sel = null;         // 選択中の時間 { start, end }（end は終了時刻）
+let staffData = null;   // 担当者用の一覧
+let gotFresh = false;   // サーバーから最新の内容を受け取ったか
 
 const $ = (id) => document.getElementById(id);
 const hh = (h) => `${h}:00`;
@@ -214,6 +244,33 @@ function showMsg(text, isError) {
   window.scrollTo(0, 0);
 }
 function clearMsg() { $('msg').className = 'msg'; }
+function setSync(text) { $('sync').textContent = text || ''; }
+
+// ---- 文字の大きさ ----
+function setFontSize(size) {
+  const px = { m: 17, l: 20, xl: 24 }[size] || 20;
+  document.documentElement.style.fontSize = px + 'px';
+  document.documentElement.className = 'fs-' + size;
+  try { localStorage.setItem('kaikan_fs', size); } catch (e) {}
+  document.querySelectorAll('.fs button').forEach((b) => b.classList.toggle('on', b.dataset.fs === size));
+}
+function currentFontSize() {
+  return (document.documentElement.className.match(/fs-(\w+)/) || [])[1] || 'l';
+}
+
+// ---- 前回の内容（このスマホに保存。担当者用の個人情報は保存しない） ----
+function loadCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+    if (c && c.avail && c.avail.today === todayStr()) return c; // 日付が変わっていたら使わない
+  } catch (e) {}
+  return null;
+}
+function saveCache(st) {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ avail: st.avail, mine: st.mine, staff: st.staff }));
+  } catch (e) {}
+}
 
 // ---- GASとの通信 ----
 async function getJson(url) {
@@ -223,16 +280,41 @@ async function getJson(url) {
   return j;
 }
 async function post(data) {
-  // text/plain で送ると、ブラウザの事前確認（CORS）が起きずGASで受け取れる
-  const res = await fetch(GAS_URL, { method: 'POST', body: JSON.stringify({ ...data, idToken }) });
+  // text/plain で送ると、ブラウザの事前確認（CORS）が起きずGASで受け取れる。
+  // from / days は、操作のあとに最新の空き状況を一緒に返してもらうため
+  const body = { from: startDate, days: DAYS, ...data, idToken };
+  const res = await fetch(GAS_URL, { method: 'POST', body: JSON.stringify(body) });
   const j = await res.json();
   if (!j.ok) throw new Error(j.error);
   return j;
 }
 
+/** サーバーから届いた画面の内容をまとめて表示する */
+function applyState(st, fromCache) {
+  if (st.avail) renderCalendar(st.avail);
+  if (st.mine) renderMine(st.mine);
+  if (st.staff) renderStaffHeader(st.staff, fromCache);
+  if (st.staffList) renderStaff(st.staffList);
+  if (!fromCache) {
+    gotFresh = true;
+    if (startDate === today) saveCache(st);
+  }
+}
+
+/** 最新の内容を読み直す（1回の通信で全部） */
+async function refresh() {
+  setSync('更新中…');
+  try {
+    applyState(await post({ action: 'init' }));
+    setSync('');
+  } catch (e) {
+    setSync('');
+    showMsg('読み込めませんでした：' + e.message, true);
+  }
+}
+
 // ---- 2週間の一覧 ----
-async function loadCalendar() {
-  const j = await getJson(`${GAS_URL}?action=availability&from=${startDate}&days=${DAYS}`);
+function renderCalendar(j) {
   today = j.today;
   info = { open: j.open, close: j.close, maxHours: j.maxHours };
   if (j.contact) $('contact').textContent = 'お問い合わせ：' + j.contact;
@@ -284,6 +366,21 @@ async function loadCalendar() {
   });
   $('prev').disabled = startDate <= today;
   if (curDate && dayMap[curDate]) renderHours(); // 開いている日の表示を最新にする
+}
+
+/** 前後の2週間（ログイン確認のいらない軽い読み込み） */
+async function moveWeeks(n) {
+  startDate = addDays(startDate, n * DAYS);
+  if (startDate < today) startDate = today;
+  closeDay();
+  setSync('読み込み中…');
+  try {
+    renderCalendar(await getJson(`${GAS_URL}?action=availability&from=${startDate}&days=${DAYS}`));
+  } catch (e) {
+    showMsg('読み込めませんでした：' + e.message, true);
+  } finally {
+    setSync('');
+  }
 }
 
 // ---- 1日の時間選択 ----
@@ -365,6 +462,7 @@ function tapHour(h) {
 
 async function submit() {
   if (!curDate || !sel) return;
+  if (!idToken) { showMsg('まだ準備中です。少し待ってからもう一度押してください。', true); return; }
   const data = {
     action: 'reserve',
     date: curDate,
@@ -385,13 +483,12 @@ async function submit() {
   try {
     const j = await post(data);
     closeDay();
-    if (staffData) loadStaff();
+    applyState(j.state);
     showMsg(`仮予約を受け付けました。\n予約番号：${j.id}\n${label(data.date)} ${hh(data.start)}〜${hh(data.end)}\n確定したら公式LINEでお知らせします。`);
-    await Promise.all([loadCalendar(), loadMine()]);
   } catch (e) {
     showMsg(e.message, true);
     sel = null;
-    loadCalendar();
+    refresh();
   } finally {
     btn.disabled = false;
     btn.textContent = '仮予約する';
@@ -399,33 +496,29 @@ async function submit() {
 }
 
 // ---- わたしの予約 ----
-async function loadMine() {
+function renderMine(list) {
   const box = $('mine-list');
-  try {
-    const j = await post({ action: 'mine' });
-    box.textContent = '';
-    if (!j.list.length) { box.textContent = '予約はありません。'; return; }
-    j.list.forEach((r) => {
-      const item = document.createElement('div');
-      item.className = 'mine-item';
-      const text = document.createElement('div');
-      text.textContent = `${label(r.date)} ${r.start}〜${r.end}　${r.purpose}`;
-      const badge = document.createElement('span');
-      badge.className = 'badge ' + (r.status === '確定' ? 'ok' : 'temp');
-      badge.textContent = r.status;
-      text.appendChild(badge);
-      const btn = document.createElement('button');
-      btn.textContent = '取り消す';
-      btn.onclick = () => cancelReservation(r.id, btn);
-      item.append(text, btn);
-      box.appendChild(item);
-    });
-  } catch (e) {
-    box.textContent = '読み込めませんでした：' + e.message;
-  }
+  box.textContent = '';
+  if (!list.length) { box.textContent = '予約はありません。'; return; }
+  list.forEach((r) => {
+    const item = document.createElement('div');
+    item.className = 'mine-item';
+    const text = document.createElement('div');
+    text.textContent = `${label(r.date)} ${r.start}〜${r.end}　${r.purpose}`;
+    const badge = document.createElement('span');
+    badge.className = 'badge ' + (r.status === '確定' ? 'ok' : 'temp');
+    badge.textContent = r.status;
+    text.appendChild(badge);
+    const btn = document.createElement('button');
+    btn.textContent = '取り消す';
+    btn.onclick = () => cancelReservation(r.id, btn);
+    item.append(text, btn);
+    box.appendChild(item);
+  });
 }
 
 async function cancelReservation(id, btn) {
+  if (!idToken) return;
   // 1回目は確認表示、2回目で取り消し（誤操作防止）
   if (btn.dataset.confirm !== '1') {
     btn.dataset.confirm = '1';
@@ -435,9 +528,9 @@ async function cancelReservation(id, btn) {
   }
   btn.disabled = true;
   try {
-    await post({ action: 'cancel', id });
+    const j = await post({ action: 'cancel', id });
+    applyState(j.state);
     showMsg('予約を取り消しました。');
-    await Promise.all([loadCalendar(), loadMine()]);
   } catch (e) {
     showMsg(e.message, true);
     btn.disabled = false;
@@ -447,16 +540,14 @@ async function cancelReservation(id, btn) {
 // ============================================================
 // 担当者メニュー
 // ============================================================
-let staffData = null;
-
-function hourOptions(sel, from, to, value) {
-  sel.textContent = '';
+function hourOptions(selEl, from, to, value) {
+  selEl.textContent = '';
   for (let h = from; h <= to; h++) {
     const o = document.createElement('option');
     o.value = h;
     o.textContent = hh(h);
     if (h === value) o.selected = true;
-    sel.appendChild(o);
+    selEl.appendChild(o);
   }
 }
 
@@ -467,32 +558,28 @@ function switchTab(name) {
   });
 }
 
-async function checkStaff() {
-  const j = await post({ action: 'whoami' });
-  if (j.isStaff) {
-    $('staff-name').textContent = `（${j.name}さん）`;
+/** 担当者かどうかで、担当者メニューか「担当者の方はこちら」を出す */
+function renderStaffHeader(staff, fromCache) {
+  if (staff.isStaff) {
+    $('staff-name').textContent = `（${staff.name}さん）`;
     $('staff').classList.remove('hidden');
     $('staff-join').classList.add('hidden');
     $('join-link').classList.add('hidden');
-    await loadStaff();
   } else {
-    $('join-link').classList.remove('hidden');
+    $('staff').classList.add('hidden');
+    staffData = null;
+    if (!fromCache && $('staff-join').classList.contains('hidden')) $('join-link').classList.remove('hidden');
   }
 }
 
-async function loadStaff() {
-  try {
-    staffData = await post({ action: 'staffList' });
-  } catch (e) {
-    $('pane-pending').textContent = '読み込めませんでした：' + e.message;
-    return;
-  }
-  $('pending-count').textContent = staffData.pending.length ? `(${staffData.pending.length})` : '';
-  renderStaffList($('pane-pending'), staffData.pending, '仮予約はありません。');
-  renderStaffList($('pane-upcoming'), staffData.upcoming, '今後の確定済み予約はありません。');
+function renderStaff(data) {
+  staffData = data;
+  $('pending-count').textContent = data.pending.length ? `(${data.pending.length})` : '';
+  renderStaffList($('pane-pending'), data.pending, '仮予約はありません。');
+  renderStaffList($('pane-upcoming'), data.upcoming, '今後の確定済み予約はありません。');
   if (!$('a-start').options.length) {
-    hourOptions($('a-start'), staffData.open, staffData.close - 1, staffData.open);
-    hourOptions($('a-end'), staffData.open + 1, staffData.close, staffData.close);
+    hourOptions($('a-start'), data.open, data.close - 1, data.open);
+    hourOptions($('a-end'), data.open + 1, data.close, data.close);
     $('a-date').value = today || todayStr();
   }
 }
@@ -580,7 +667,7 @@ function showReject(card, r) {
   const input = document.createElement('input');
   input.placeholder = 'お断りの理由（予約者に送られます。空欄可）';
   input.maxLength = 100;
-  input.style.marginTop = '8px';
+  input.style.marginTop = '.4rem';
   const acts = document.createElement('div');
   acts.className = 'acts';
   const back = document.createElement('button');
@@ -601,8 +688,8 @@ function showReject(card, r) {
 async function setStatus(id, status, reason) {
   try {
     const j = await post({ action: 'staffSetStatus', id, status, reason: reason || '' });
+    applyState(j.state);
     showMsg(`「${status}」にしました。${j.note || ''}`);
-    await Promise.all([loadStaff(), loadCalendar()]);
   } catch (e) {
     showMsg(e.message, true);
   }
@@ -636,9 +723,9 @@ async function addReservation() {
   btn.disabled = true;
   try {
     const j = await post(data);
+    applyState(j.state);
     showMsg(`登録しました。予約番号：${j.id}\n${label(data.date)} ${hh(data.start)}〜${hh(data.end)}（${data.route}）`);
     ['a-name', 'a-purpose', 'a-people', 'a-phone', 'a-memo'].forEach((id) => { $(id).value = ''; });
-    await Promise.all([loadStaff(), loadCalendar()]);
   } catch (e) {
     showMsg(e.message, true);
   } finally {
@@ -650,13 +737,14 @@ async function joinStaff() {
   const name = $('j-name').value.trim();
   const code = $('j-code').value.trim();
   if (!name || !code) { showMsg('氏名と合言葉を入力してください。', true); return; }
+  if (!idToken) return;
   const btn = $('j-submit');
   btn.disabled = true;
   try {
-    await post({ action: 'staffRegister', name, code });
+    const j = await post({ action: 'staffRegister', name, code });
     $('j-code').value = '';
+    applyState(j.state);
     showMsg('担当者として登録しました。新しい仮予約が入ると、公式LINEでお知らせが届きます。');
-    await checkStaff();
   } catch (e) {
     showMsg(e.message, true);
   } finally {
@@ -668,8 +756,8 @@ async function joinStaff() {
 let pdfUrl = null;
 
 function fillMonths() {
-  const sel = $('p-month');
-  if (sel.options.length) return;
+  const selEl = $('p-month');
+  if (selEl.options.length) return;
   const base = today || todayStr();
   let y = Number(base.slice(0, 4));
   let m = Number(base.slice(5, 7));
@@ -677,7 +765,7 @@ function fillMonths() {
     const o = document.createElement('option');
     o.value = `${y}-${String(m).padStart(2, '0')}`;
     o.textContent = `${y}年${m}月` + (i === 0 ? '（今月）' : i === 1 ? '（来月）' : '');
-    sel.appendChild(o);
+    selEl.appendChild(o);
     m++;
     if (m > 12) { m = 1; y++; }
   }
@@ -707,7 +795,13 @@ function openPdf() {
   else window.open(pdfUrl, '_blank');
 }
 
-function setupStaffEvents() {
+function setupEvents() {
+  document.querySelectorAll('.fs button').forEach((b) => { b.onclick = () => setFontSize(b.dataset.fs); });
+  setFontSize(currentFontSize());
+  $('prev').onclick = () => moveWeeks(-1);
+  $('next').onclick = () => moveWeeks(1);
+  $('day-close').onclick = closeDay;
+  $('f-submit').onclick = submit;
   $('tab-print').onclick = () => { fillMonths(); switchTab('print'); };
   $('p-submit').onclick = makePdf;
   $('p-open').onclick = openPdf;
@@ -726,21 +820,34 @@ function setupStaffEvents() {
 
 // ---- 起動 ----
 async function main() {
-  $('prev').onclick = () => { startDate = addDays(startDate, -DAYS); if (startDate < today) startDate = today; closeDay(); loadCalendar(); };
-  $('next').onclick = () => { startDate = addDays(startDate, DAYS); closeDay(); loadCalendar(); };
-  $('day-close').onclick = closeDay;
-  $('f-submit').onclick = submit;
-  setupStaffEvents();
+  setupEvents();
+  startDate = todayStr();
+  today = startDate;
+
+  // 1. 前回の内容があれば、すぐに表示する
+  const cached = loadCache();
+  if (cached) {
+    applyState(cached, true);
+    setSync('前回の内容を表示しています。更新中…');
+  } else {
+    // 初めてのときは、ログインの準備と同時に空き状況だけ先に読み込む
+    setSync('読み込み中…');
+    getJson(`${GAS_URL}?action=availability&from=${startDate}&days=${DAYS}`)
+      .then((j) => { if (!gotFresh) renderCalendar(j); })
+      .catch(() => {});
+  }
+
+  // 2. LINEログインの準備ができたら、1回の通信で最新の内容をすべて受け取る
   try {
     await liff.init({ liffId: LIFF_ID });
     if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
     idToken = liff.getIDToken();
-    startDate = todayStr();
-    today = startDate;
-    await Promise.all([loadCalendar(), loadMine(), checkStaff().catch(() => {})]);
   } catch (e) {
+    setSync('');
     showMsg('起動できませんでした：' + e.message, true);
+    return;
   }
+  await refresh();
 }
 main();
 </script>
