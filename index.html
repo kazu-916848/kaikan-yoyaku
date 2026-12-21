@@ -100,6 +100,7 @@
   .card .acts button.ng { color: #c62828; border-color: #e0a0a0; }
   .route { font-size: .7rem; padding: 1px 5px; border-radius: 3px; background: #eee; margin-left: 4px; font-weight: normal; }
   .two { display: flex; gap: .4rem; } .two > div { flex: 1; min-width: 0; }
+  #a-editing { background: #fff3e0; border-radius: 6px; padding: .4rem .5rem; margin: 0 0 .3rem; font-size: .9rem; }
   .linkbtn { background: none; border: none; color: #1a62c9; padding: 0; font-size: .85rem; text-decoration: underline; }
 </style>
 </head>
@@ -173,9 +174,12 @@
   <div id="pane-pending"><p class="note">読み込み中…</p></div>
   <div id="pane-upcoming" class="hidden"></div>
   <div id="pane-add" class="hidden">
-    <p class="note">紙・電話で受けた予約や休館日を登録します（「確定」として登録されます）。</p>
-    <label for="a-route">種類</label>
-    <select id="a-route"><option>紙</option><option>電話</option><option>休館</option></select>
+    <p class="note" id="a-intro">紙・電話で受けた予約や休館日を登録します（「確定」として登録されます）。</p>
+    <p id="a-editing" class="hidden"></p>
+    <div id="a-route-box">
+      <label for="a-route">種類</label>
+      <select id="a-route"><option>紙</option><option>電話</option><option>休館</option></select>
+    </div>
     <label for="a-date">利用日</label>
     <input id="a-date" type="date">
     <div class="two">
@@ -197,6 +201,7 @@
     <label for="a-memo">担当者メモ（任意・担当者だけが見る）</label>
     <input id="a-memo" maxlength="100">
     <div class="row-btns"><button id="a-submit" class="primary">登録する</button></div>
+    <div class="row-btns hidden" id="a-cancel-box"><button id="a-cancel">修正をやめる</button></div>
   </div>
   <div id="pane-print" class="hidden">
     <p class="note">1か月分の予定表を、前半（1〜15日）と後半（16日〜月末）の2ページ（A4横）のPDFにします。自治会館に貼り出す予定表として印刷できます（電話番号は載りません）。</p>
@@ -245,6 +250,7 @@ let staffData = null;   // 担当者用の一覧
 let gotFresh = false;   // サーバーから最新の内容を受け取ったか
 let editing = null;     // 変更中の自分の予約（変更していないときは null）
 let lastAvail = null;   // 最後に表示した空き状況（変更をやめたときに描き直す）
+let staffEditing = null; // 担当者メニューで修正中の予約（修正していないときは null）
 
 const $ = (id) => document.getElementById(id);
 const hh = (h) => `${h}:00`;
@@ -650,6 +656,7 @@ function hourOptions(selEl, from, to, value) {
 }
 
 function switchTab(name) {
+  if (staffEditing && name !== 'add') stopStaffEdit();
   ['pending', 'upcoming', 'add', 'print'].forEach((t) => {
     $('tab-' + t).classList.toggle('on', t === name);
     $('pane-' + t).classList.toggle('hidden', t !== name);
@@ -734,13 +741,17 @@ function staffCard(r) {
 
   const acts = document.createElement('div');
   acts.className = 'acts';
+  const edit = document.createElement('button');
+  edit.textContent = '修正';
+  edit.onclick = () => startStaffEdit(r);
   if (r.status === '仮予約') {
     acts.append(
       actionButton('確定', 'ok', () => setStatus(r.id, '確定')),
+      edit,
       actionButton('お断り', 'ng', () => showReject(card, r)),
     );
   } else {
-    acts.append(actionButton('キャンセル', 'ng', () => setStatus(r.id, 'キャンセル')));
+    acts.append(edit, actionButton('キャンセル', 'ng', () => setStatus(r.id, 'キャンセル')));
   }
   card.appendChild(acts);
   return card;
@@ -800,18 +811,20 @@ async function setStatus(id, status, reason) {
 }
 
 function updateAddForm() {
-  const closed = $('a-route').value === '休館';
+  const closed = (staffEditing ? staffEditing.route : $('a-route').value) === '休館';
   $('a-detail').classList.toggle('hidden', closed);
-  if (closed && staffData) { // 休館は終日を初期値にする
+  if (closed && staffData && !staffEditing) { // 休館は終日を初期値にする
     $('a-start').value = staffData.open;
     $('a-end').value = staffData.close;
   }
 }
 
 async function addReservation() {
+  const editingNow = staffEditing;
   const data = {
-    action: 'staffAdd',
-    route: $('a-route').value,
+    action: editingNow ? 'staffEdit' : 'staffAdd',
+    id: editingNow ? editingNow.id : undefined,
+    route: editingNow ? editingNow.route : $('a-route').value,
     date: $('a-date').value,
     start: Number($('a-start').value),
     end: Number($('a-end').value),
@@ -828,14 +841,65 @@ async function addReservation() {
   btn.disabled = true;
   try {
     const j = await post(data);
+    if (editingNow) stopStaffEdit(editingNow.tab);
     applyState(j.state);
-    showMsg(`登録しました。予約番号：${j.id}\n${label(data.date)} ${hh(data.start)}〜${hh(data.end)}（${data.route}）`);
-    ['a-name', 'a-purpose', 'a-people', 'a-phone', 'a-memo', 'a-note'].forEach((id) => { $(id).value = ''; });
+    const when = `${label(data.date)} ${hh(data.start)}〜${hh(data.end)}（${data.route}）`;
+    if (editingNow) {
+      showMsg(`修正しました。予約番号：${j.id}\n${when}${j.note || ''}`);
+    } else {
+      showMsg(`登録しました。予約番号：${j.id}\n${when}`);
+      ['a-name', 'a-purpose', 'a-people', 'a-phone', 'a-memo', 'a-note'].forEach((id) => { $(id).value = ''; });
+    }
   } catch (e) {
     showMsg(e.message, true);
   } finally {
     btn.disabled = false;
   }
+}
+
+/** 予約の修正：「登録」の入力欄に今の内容を入れて開く */
+function startStaffEdit(r) {
+  clearMsg();
+  const back = $('tab-upcoming').classList.contains('on') ? 'upcoming' : 'pending';
+  if (staffEditing) stopStaffEdit();
+  staffEditing = { id: r.id, route: r.route, tab: back };
+  $('a-intro').classList.add('hidden');
+  $('a-route-box').classList.add('hidden');
+  $('a-editing').textContent = `予約番号 ${r.id}（${r.route}・${r.status}）を修正中です。状態は変わりません。` +
+    (r.route === 'LINE' ? '内容を変えると、予約者に公式LINEでお知らせが届きます。' : '');
+  $('a-editing').classList.remove('hidden');
+  $('a-date').value = r.date;
+  $('a-start').value = r.start;
+  $('a-end').value = r.end;
+  $('a-name').value = r.name || '';
+  $('a-purpose').value = r.purpose || '';
+  $('a-people').value = r.people || '';
+  $('a-phone').value = r.phone || '';
+  $('a-note').value = r.note || '';
+  $('a-memo').maxLength = 500; // これまでの記録が入っていることがあるので長めに
+  $('a-memo').value = r.memo || '';
+  $('a-submit').textContent = '修正する';
+  $('a-cancel-box').classList.remove('hidden');
+  $('tab-add').textContent = '修正中';
+  switchTab('add');
+  updateAddForm();
+  $('staff').scrollIntoView({ behavior: 'smooth' });
+}
+
+/** 修正をやめて「登録」を元に戻す（backTo を渡すと、そのタブに戻る） */
+function stopStaffEdit(backTo) {
+  staffEditing = null;
+  $('a-intro').classList.remove('hidden');
+  $('a-route-box').classList.remove('hidden');
+  $('a-editing').classList.add('hidden');
+  $('a-submit').textContent = '登録する';
+  $('a-cancel-box').classList.add('hidden');
+  $('tab-add').textContent = '登録';
+  $('a-memo').maxLength = 100;
+  ['a-name', 'a-purpose', 'a-people', 'a-phone', 'a-memo', 'a-note'].forEach((id) => { $(id).value = ''; });
+  $('a-date').value = today || todayStr();
+  updateAddForm();
+  if (backTo) switchTab(backTo);
 }
 
 async function joinStaff() {
@@ -916,6 +980,7 @@ function setupEvents() {
   $('tab-add').onclick = () => switchTab('add');
   $('a-route').onchange = updateAddForm;
   $('a-submit').onclick = addReservation;
+  $('a-cancel').onclick = () => stopStaffEdit(staffEditing && staffEditing.tab);
   $('j-submit').onclick = joinStaff;
   $('join-link').onclick = () => {
     $('staff-join').classList.remove('hidden');

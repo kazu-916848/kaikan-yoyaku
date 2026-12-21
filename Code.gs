@@ -312,6 +312,7 @@ function doPost(e) {
       case 'staffList': requireStaff_(userId); return json_(staffList_());
       case 'staffSetStatus': result = staffSetStatus_(requireStaff_(userId), body); break;
       case 'staffAdd': result = staffAdd_(requireStaff_(userId), body); break;
+      case 'staffEdit': result = staffEdit_(requireStaff_(userId), body); break;
       case 'staffSchedule': requireStaff_(userId); return json_(staffSchedule_(body));
       default: return json_({ ok: false, error: '不明な操作です' });
     }
@@ -746,6 +747,101 @@ function staffAdd_(staff, b) {
     lock.releaseLock();
   }
   return { ok: true, id: id };
+}
+
+/**
+ * 担当者メニューから予約の内容を修正する（LINE・紙・電話・休館のどれでも）
+ *   - 状態（仮予約・確定）と受付経路は変えない
+ *   - 決まりは「登録」と同じ（過去の日付は不可、開館〜閉館の間、重なる予約は不可）
+ *   - LINE予約で、予約者に関わる内容が変わったときは、予約者にお知らせを送る
+ *   - 担当メモに「修正（担当者名）」の記録を残す
+ */
+function staffEdit_(staff, b) {
+  const conf = getSettings_();
+  const date = toDateStr_(b.date);
+  if (!date) throw new Error('日付が正しくありません');
+  if (date < today_()) throw new Error('過去の日付にはできません');
+  const start = Number(b.start);
+  const end = Number(b.end);
+  checkHours_(start, end, conf);
+  const people = b.people === '' || b.people == null ? '' : Number(b.people);
+  if (people !== '' && !(people >= 1 && people <= 300)) throw new Error('人数を正しく入力してください');
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let r, old, timeChanged, changed, o;
+  try {
+    const all = readReservations_(conf, true);
+    r = all.find(function (x) { return x.id === String(b.id); });
+    if (!r) throw new Error('予約が見つかりません');
+    if (ACTIVE.indexOf(r.status) < 0) throw new Error('取り消された予約は修正できません');
+    if (r.date < today_()) throw new Error('過去の予約は修正できません');
+
+    const isClosed = r.route === '休館';
+    o = {
+      date: date, start: start, end: end,
+      name: isClosed ? (clean_(b.name, 50) || '休館') : clean_(b.name, 50),
+      purpose: clean_(b.purpose, 100), people: people, phone: cleanPhone_(b.phone),
+      note: clean_(b.note, 200), memo: clean_(b.memo, 500),
+    };
+    if (!o.name) throw new Error('氏名・団体名を入力してください');
+    if (r.route === 'LINE' && (!o.purpose || o.people === '' || !o.phone)) {
+      throw new Error('LINEの予約は、用途・人数・電話番号を空にできません');
+    }
+
+    timeChanged = date !== r.date || start !== r.start || end !== r.end;
+    if (timeChanged) {
+      const clash = all.filter(function (x) {
+        return x.row !== r.row && ACTIVE.indexOf(x.status) >= 0 && overlap_(x, o);
+      });
+      if (clash.length) {
+        throw new Error('次の予約と時間が重なっています。先にそちらを処理してください。\n' +
+          clash.map(function (x) { return range_(x) + ' ' + who_(x) + '［' + x.status + '］'; }).join('\n'));
+      }
+    }
+
+    // 変わった項目（予約者に関わるもの。担当者メモは含めない）
+    changed = [];
+    if (timeChanged) changed.push('日時');
+    if (o.name !== r.name) changed.push('氏名・団体名');
+    if (o.purpose !== r.purpose) changed.push('用途');
+    if (String(o.people) !== String(r.people)) changed.push('人数');
+    if (o.phone !== r.phone) changed.push('電話番号');
+    if (o.note !== r.note) changed.push('備考');
+    const memoChanged = o.memo !== r.memo;
+    if (!changed.length && !memoChanged) throw new Error('変更された内容がありません');
+
+    old = { date: r.date, start: r.start, end: r.end };
+    const t = function (v) { return v === '' || v == null ? '' : "'" + v; };
+    const sh = sheet_(SHEET_RES);
+    ensureResHeader_(sh);
+    // 利用日〜人数（C〜H列）は並んでいるので、まとめて書く
+    sh.getRange(r.row, COL.DATE + 1, 1, 6).setValues([[
+      t(date), t(hourStr_(start)), t(hourStr_(end)), t(o.name), t(o.purpose), o.people,
+    ]]);
+    sh.getRange(r.row, COL.PHONE + 1).setValue(t(o.phone));
+    sh.getRange(r.row, COL.NOTE + 1).setValue(t(o.note));
+    sh.getRange(r.row, COL.MEMO + 1).setValue(t(o.memo));
+    sh.getRange(r.row, COL.UPDATED + 1).setValue(new Date());
+    appendMemo_(r.row, '修正（' + staff.name + '）' +
+      (timeChanged ? '前：' + old.date + ' ' + range_(old) : (changed.length ? changed.join('・') : '担当メモ')));
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+
+  let note = '';
+  if (r.route === 'LINE' && r.user && changed.length) {
+    const nr = { id: r.id, date: o.date, start: o.start, end: o.end };
+    const tail = conf.contact ? '\n\nお問い合わせ：' + conf.contact : '';
+    const text = '【自治会館】担当者が予約の内容を変更しました（' + changed.join('・') + '）\n予約番号：' + r.id +
+      '\n利用日：' + fmtJp_(nr.date) + '\n時間：' + range_(nr) + '（' + (nr.end - nr.start) + '時間）' +
+      '\n用途：' + o.purpose + '（' + o.name + '・' + o.people + '人）' + (o.note ? '\n備考：' + o.note : '') +
+      (timeChanged ? '\n（変更前：' + fmtJp_(old.date) + ' ' + range_(old) + '）' : '') +
+      '\n状態：' + r.status + tail;
+    note = push_(r.user, text) ? '（予約者にLINE通知済み）' : '（予約者へのLINE通知に失敗）';
+  }
+  return { ok: true, id: r.id, note: note };
 }
 
 /* ============================================================
