@@ -89,10 +89,20 @@
 
   /* 担当者メニュー */
   #staff { border: 2px solid #f0a040; }
-  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: .5rem; }
-  .fs-xl .tabs { grid-template-columns: 1fr 1fr; }
-  .tabs button { padding: .4rem .1rem; font-size: .85rem; white-space: nowrap; }
-  .tabs button.on { background: #f0a040; color: #fff; border-color: #f0a040; font-weight: bold; }
+  /* タブはファイルの見出しの形。選んでいる見出しだけが、下の中身（.tab-body）とつながる */
+  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; padding: 0 2px; }
+  .tabs button { padding: .45rem .1rem; font-size: .85rem; white-space: nowrap; letter-spacing: -.02em;
+                 background: #e9e9e9; color: #666; border: 1px solid #ccc; border-bottom: none;
+                 border-radius: 8px 8px 0 0; margin-top: 5px; }
+  .tabs button.on { background: #fff8ee; color: #222; font-weight: bold; border: 2px solid #f0a040; border-bottom: none;
+                    margin-top: 0; padding-bottom: calc(.45rem + 7px); position: relative; top: 2px; }
+  /* 文字「特大」でも1段に収まるように、タブの文字だけ少し小さくする */
+  .fs-xl .tabs button { font-size: .72rem; letter-spacing: -.06em; }
+  .tab-body { border: 2px solid #f0a040; border-radius: 0 0 8px 8px; background: #fff8ee; padding: .5rem; }
+  .tab-body .card { background: #fff; }
+  .tabs .badge { display: inline-block; min-width: 1.3em; padding: 0 .3em; margin-left: 2px; border-radius: 1em;
+                 background: #e53935; color: #fff; font-size: .7rem; font-weight: bold; line-height: 1.35;
+                 text-align: center; vertical-align: .1em; letter-spacing: 0; }
   .card { border: 1px solid #e3e3e3; border-radius: 6px; padding: .4rem .5rem; margin-bottom: .4rem; font-size: .9rem; }
   .card .when { font-weight: bold; font-size: 1rem; }
   .card .sub { color: #555; margin-top: 2px; }
@@ -169,11 +179,12 @@
 <section id="staff" class="hidden">
   <h2>担当者メニュー <span id="staff-name" class="note"></span></h2>
   <div class="tabs">
-    <button id="tab-pending" class="on">仮予約<span id="pending-count"></span></button>
+    <button id="tab-pending" class="on">仮予約<b id="pending-count" class="badge hidden"></b></button>
     <button id="tab-upcoming">確定済み</button>
     <button id="tab-add">登録</button>
     <button id="tab-print">予定表</button>
   </div>
+  <div class="tab-body">
   <div id="pane-pending"><p class="note">読み込み中…</p></div>
   <div id="pane-upcoming" class="hidden"></div>
   <div id="pane-add" class="hidden">
@@ -216,6 +227,7 @@
       <div class="row-btns"><button id="p-open">PDFを開く</button></div>
     </div>
     <p class="note">作成には10〜20秒ほどかかります。PDFは役員のGoogleドライブ「自治会館予定表」フォルダに保存され、リンクを知っている人が見られる設定になります。</p>
+  </div>
   </div>
 </section>
 
@@ -682,7 +694,8 @@ function renderStaffHeader(staff, fromCache) {
 
 function renderStaff(data) {
   staffData = data;
-  $('pending-count').textContent = data.pending.length ? `(${data.pending.length})` : '';
+  $('pending-count').textContent = data.pending.length || '';
+  $('pending-count').classList.toggle('hidden', !data.pending.length);
   renderStaffList($('pane-pending'), data.pending, '仮予約はありません。');
   renderStaffList($('pane-upcoming'), data.upcoming, '今後の確定済み予約はありません。');
   if (!$('a-start').options.length) {
