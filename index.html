@@ -107,6 +107,7 @@
   .card .when { font-weight: bold; font-size: 1rem; }
   .card .sub { color: #555; margin-top: 2px; }
   .card a { color: #1a62c9; }
+  .card a.tel svg { width: 1.05em; height: 1.05em; vertical-align: -.15em; margin-right: 3px; fill: currentColor; }
   .card .acts { display: flex; gap: .3rem; margin-top: .4rem; }
   .card .acts button { flex: 1; padding: .4rem .2rem; font-size: .9rem; }
   .card .acts button.ok { background: #06c755; color: #fff; border: none; }
@@ -717,6 +718,21 @@ function renderStaffList(box, list, emptyText) {
   list.forEach((r) => box.appendChild(staffCard(r)));
 }
 
+/**
+ * 受話器のアイコン（番号と同じ青）。
+ * 「☎」の文字はiPhoneで赤い絵文字になり、仮予約の赤い丸とまぎれるため、絵で描く
+ */
+function phoneIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z');
+  svg.appendChild(path);
+  return svg;
+}
+
 function staffCard(r) {
   const card = document.createElement('div');
   card.className = 'card';
@@ -737,7 +753,8 @@ function staffCard(r) {
   if (r.phone) {
     const a = document.createElement('a');
     a.href = 'tel:' + r.phone;
-    a.textContent = '☎ ' + r.phone;
+    a.className = 'tel';
+    a.append(phoneIcon(), r.phone);
     sub.appendChild(a);
   }
   if (r.created) sub.append(`　受付 ${r.created}`);
