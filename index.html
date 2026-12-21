@@ -67,6 +67,9 @@
   label { display: block; margin: .5rem 0 .2rem; font-size: .9rem; }
   textarea { resize: vertical; line-height: 1.4; }
   input, select, textarea { width: 100%; font-size: 1rem; padding: .4rem; border: 1px solid #bbb; border-radius: 6px; background: #fff; font-family: inherit; }
+  /* iPhoneでは日付の欄が独自の幅を持ち、width:100% でも右にはみ出すため、見た目をほかの欄にそろえる */
+  input[type="date"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; min-height: 2.2rem; color: #222; }
+  input[type="date"]::-webkit-date-and-time-value { text-align: left; }
   .row-btns { display: flex; gap: .4rem; margin-top: .6rem; }
   .row-btns button { flex: 1; }
 
