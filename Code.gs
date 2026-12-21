@@ -305,6 +305,7 @@ function doPost(e) {
       case 'reserve': result = reserve_(userId, body); break;
       case 'mine': return json_(mine_(userId));
       case 'cancel': result = cancel_(userId, body.id); break;
+      case 'modify': result = modify_(userId, body); break;
       // 担当者
       case 'whoami': return json_(whoami_(userId));
       case 'staffRegister': result = staffRegister_(userId, body); break;
@@ -378,29 +379,47 @@ function availability_(from, days) {
   };
 }
 
-function reserve_(userId, b) {
-  const conf = getSettings_();
-  const date = toDateStr_(b.date);
-  const start = Number(b.start);
-  const end = Number(b.end);
-  const name = clean_(b.name, 50);
-  const purpose = clean_(b.purpose, 100);
-  const phone = cleanPhone_(b.phone);
-  const people = Number(b.people);
-  const note = clean_(b.note, 200);
+/** 画面から届いた予約の内容をそろえる（新しい予約と変更で共通） */
+function readInput_(b) {
+  return {
+    date: toDateStr_(b.date),
+    start: Number(b.start),
+    end: Number(b.end),
+    name: clean_(b.name, 50),
+    purpose: clean_(b.purpose, 100),
+    phone: cleanPhone_(b.phone),
+    people: Number(b.people),
+    note: clean_(b.note, 200),
+  };
+}
 
-  if (!date) throw new Error('日付が正しくありません');
-  checkHours_(start, end, conf);
-  if (end - start > conf.maxHours) throw new Error('1回の利用は' + conf.maxHours + '時間までです');
-
+/** 予約を受け付けられる日時か確かめる（新しい予約と、変更で日時を変えたとき） */
+function checkWhen_(o, conf) {
+  if (!o.date) throw new Error('日付が正しくありません');
+  checkHours_(o.start, o.end, conf);
+  if (o.end - o.start > conf.maxHours) throw new Error('1回の利用は' + conf.maxHours + '時間までです');
   const today = today_();
   const firstDay = conf.sameDay ? today : addDays_(today, 1);
-  if (date < firstDay || date > addDays_(today, conf.days)) throw new Error('その日は予約を受け付けていません');
-  if (date === today && start <= Number(Utilities.formatDate(new Date(), TZ, 'H'))) {
+  if (o.date < firstDay || o.date > addDays_(today, conf.days)) throw new Error('その日は予約を受け付けていません');
+  if (o.date === today && o.start <= Number(Utilities.formatDate(new Date(), TZ, 'H'))) {
     throw new Error('すでに始まっている時間は予約できません');
   }
-  if (!name || !purpose || !phone) throw new Error('氏名・用途・電話番号を入力してください');
-  if (!(people >= 1 && people <= 300)) throw new Error('人数を正しく入力してください');
+}
+
+/** 氏名・用途・人数・電話番号が入っているか確かめる */
+function checkDetails_(o) {
+  if (!o.name || !o.purpose || !o.phone) throw new Error('氏名・用途・電話番号を入力してください');
+  if (!(o.people >= 1 && o.people <= 300)) throw new Error('人数を正しく入力してください');
+}
+
+function reserve_(userId, b) {
+  const conf = getSettings_();
+  const o = readInput_(b);
+  checkWhen_(o, conf);
+  checkDetails_(o);
+  const date = o.date, start = o.start, end = o.end, name = o.name, purpose = o.purpose;
+  const phone = o.phone, people = o.people, note = o.note;
+  const today = today_();
 
   const req = { date: date, start: start, end: end };
   const lock = LockService.getScriptLock();
@@ -442,7 +461,11 @@ function mine_(userId) {
     .filter(function (r) { return r.user === userId && r.date >= today && ACTIVE.indexOf(r.status) >= 0; })
     .sort(byDateTime_)
     .map(function (r) {
-      return { id: r.id, date: r.date, start: hourStr_(r.start), end: hourStr_(r.end), purpose: r.purpose, status: r.status };
+      return {
+        id: r.id, date: r.date, start: hourStr_(r.start), end: hourStr_(r.end), purpose: r.purpose, status: r.status,
+        // 「変更」の画面に今の内容を出すため（本人の予約だけなので、電話番号を返してよい）
+        startH: r.start, endH: r.end, name: r.name, people: r.people, phone: r.phone, note: r.note,
+      };
     });
   return { ok: true, list: list };
 }
@@ -469,6 +492,96 @@ function cancel_(userId, id) {
       (r.prevStatus === STATUS.OK ? '\n確定済みの予約でした。予定表から消してください。' : '')),
   ]);
   return { ok: true };
+}
+
+/**
+ * 自分の予約を変更する
+ *   - 日時を変えたとき：確定済みでも「仮予約」に戻し、担当者がもう一度確認する
+ *   - 氏名・用途・人数・電話番号・備考だけを変えたとき：状態はそのまま
+ * 予約番号は変わらない。担当メモに変更の記録を残す。
+ */
+function modify_(userId, b) {
+  const conf = getSettings_();
+  const o = readInput_(b);
+  checkDetails_(o);
+  const today = today_();
+  const nowHour = Number(Utilities.formatDate(new Date(), TZ, 'H'));
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let r, old, timeChanged, changed, newStatus;
+  try {
+    const all = readReservations_(conf, true);
+    r = all.find(function (x) { return x.id === String(b.id) && x.user === userId; });
+    if (!r) throw new Error('予約が見つかりません');
+    if (ACTIVE.indexOf(r.status) < 0) throw new Error('取り消された予約は変更できません');
+    if (r.date < today || (r.date === today && r.start <= nowHour)) throw new Error('すでに始まった予約は変更できません');
+
+    timeChanged = o.date !== r.date || o.start !== r.start || o.end !== r.end;
+    if (timeChanged) {
+      checkWhen_(o, conf);
+      const clash = all.find(function (x) {
+        return x.row !== r.row && ACTIVE.indexOf(x.status) >= 0 && overlap_(x, o);
+      });
+      if (clash) throw new Error('申し訳ありません。' + range_(clash) + 'にすでに予約が入っています');
+    }
+
+    // 変わった項目（担当者へのお知らせ用）
+    changed = [];
+    if (timeChanged) changed.push('日時');
+    if (o.name !== r.name) changed.push('氏名・団体名');
+    if (o.purpose !== r.purpose) changed.push('用途');
+    if (String(o.people) !== String(r.people)) changed.push('人数');
+    if (o.phone !== r.phone) changed.push('電話番号');
+    if (o.note !== r.note) changed.push('備考');
+    if (!changed.length) throw new Error('変更された内容がありません');
+
+    old = { date: r.date, start: r.start, end: r.end, status: r.status };
+    newStatus = timeChanged ? STATUS.TEMP : r.status;
+
+    const t = function (v) { return v === '' || v == null ? '' : "'" + v; };
+    const sh = sheet_(SHEET_RES);
+    ensureResHeader_(sh);
+    // 利用日〜人数（C〜H列）は並んでいるので、まとめて書く
+    sh.getRange(r.row, COL.DATE + 1, 1, 6).setValues([[
+      t(o.date), t(hourStr_(o.start)), t(hourStr_(o.end)), t(o.name), t(o.purpose), o.people,
+    ]]);
+    sh.getRange(r.row, COL.PHONE + 1).setValue(t(o.phone));
+    sh.getRange(r.row, COL.NOTE + 1).setValue(t(o.note));
+    sh.getRange(r.row, COL.STATUS + 1).setValue(newStatus);
+    sh.getRange(r.row, COL.UPDATED + 1).setValue(new Date());
+    appendMemo_(r.row, timeChanged
+      ? '本人が変更（前：' + old.date + ' ' + range_(old) + '）'
+      : '本人が変更（' + changed.join('・') + '）');
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+
+  const nr = {
+    id: r.id, date: o.date, start: o.start, end: o.end, name: o.name, purpose: o.purpose,
+    people: o.people, phone: o.phone, note: o.note,
+  };
+  const oldWhen = fmtJp_(old.date) + ' ' + range_(old);
+  const tail = conf.contact ? '\n\nお問い合わせ：' + conf.contact : '';
+  const userText = '【自治会館】予約を変更しました\n予約番号：' + nr.id +
+    '\n利用日：' + fmtJp_(nr.date) + '\n時間：' + range_(nr) + '（' + (nr.end - nr.start) + '時間）' +
+    '\n用途：' + nr.purpose + (nr.note ? '\n備考：' + nr.note : '') +
+    (timeChanged
+      ? '\n（変更前：' + oldWhen + '）\n\n日時が変わったため、仮予約に戻りました。担当者が確認のうえ、確定のお知らせをお送りします。'
+      : '') + tail;
+  let staffText = '【担当者向け】予約が変更されました（' + changed.join('・') + '）\n' +
+    fmtJp_(nr.date) + ' ' + range_(nr) + '\n' + nr.purpose + '（' + nr.name + '・' + nr.people + '人）\n' +
+    '電話：' + nr.phone + (nr.note ? '\n備考：' + nr.note : '');
+  if (timeChanged) {
+    staffText += '\n変更前：' + oldWhen + '\n\n' + (old.status === STATUS.OK
+      ? '確定済みの予約でした。予定表の変更前の時間を消し、担当者メニューで改めて確定してください。'
+      : '予定表を確認し、担当者メニューから確定してください。');
+  } else if (old.status === STATUS.OK) {
+    staffText += '\n\n確定済みのままです。必要なら予定表の記載を直してください。';
+  }
+  sendAll_([pushReq_(userId, userText), staffReq_(staffText)]);
+  return { ok: true, id: nr.id, status: newStatus, timeChanged: timeChanged };
 }
 
 /* ============================================================

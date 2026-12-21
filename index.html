@@ -76,6 +76,11 @@
   .mine-item { border-bottom: 1px solid #eee; padding: .4rem 0; display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
   .mine-item:last-child { border-bottom: none; }
   .mine-item button { flex-shrink: 0; font-size: .85rem; }
+  .mine-item .btns { display: flex; gap: .3rem; flex-shrink: 0; }
+  .mine-item.editing { background: #fff8e6; }
+  /* 予約の変更中に出す帯 */
+  #edit-bar { background: #fff8e6; border: 2px solid #f5c26b; }
+  #edit-bar p { margin: 0 0 .4rem; }
   .badge { font-size: .75rem; padding: 1px 6px; border-radius: 4px; margin-left: 4px; white-space: nowrap; }
   .badge.temp { background: #fff3d6; } .badge.ok { background: #e6f9ee; color: #06873b; }
 
@@ -107,6 +112,12 @@
 </header>
 <div class="sync" id="sync"></div>
 <div id="msg" class="msg"></div>
+
+<section id="edit-bar" class="hidden">
+  <p><b>予約の変更中</b>：<span id="edit-what"></span></p>
+  <p class="note">日時を変えるときは、下の一覧で日付を押して時間を選び直してください。日時はそのままで、内容だけ直すこともできます。日時を変えると、確定済みの予約も「仮予約」に戻ります。</p>
+  <div class="row-btns"><button id="edit-stop">変更をやめる</button></div>
+</section>
 
 <section id="calendar">
   <h2>空き状況（日付を押して時間を選ぶ）</h2>
@@ -232,6 +243,8 @@ let curDate = null;     // 選択中の日
 let sel = null;         // 選択中の時間 { start, end }（end は終了時刻）
 let staffData = null;   // 担当者用の一覧
 let gotFresh = false;   // サーバーから最新の内容を受け取ったか
+let editing = null;     // 変更中の自分の予約（変更していないときは null）
+let lastAvail = null;   // 最後に表示した空き状況（変更をやめたときに描き直す）
 
 const $ = (id) => document.getElementById(id);
 const hh = (h) => `${h}:00`;
@@ -320,6 +333,7 @@ async function refresh() {
 
 // ---- 2週間の一覧 ----
 function renderCalendar(j) {
+  lastAvail = j;
   today = j.today;
   info = { open: j.open, close: j.close, maxHours: j.maxHours };
   if (j.contact) $('contact').textContent = 'お問い合わせ：' + j.contact;
@@ -363,7 +377,7 @@ function renderCalendar(j) {
       bar.appendChild(s);
     });
     row.append(dl, bar);
-    if (day.hours.includes('free')) {
+    if (hoursOf(day.date).includes('free')) {
       row.classList.add('tap');
       row.onclick = () => openDay(day.date);
     }
@@ -373,11 +387,30 @@ function renderCalendar(j) {
   if (curDate && dayMap[curDate]) renderHours(); // 開いている日の表示を最新にする
 }
 
+/**
+ * その日の時間ごとの状態。予約の変更中は、変更している予約の時間を「空き」として扱う
+ * （自分の予約の時間をそのまま使ったり、少しずらしたりできるように）
+ */
+function hoursOf(date) {
+  const hours = dayMap[date] || [];
+  if (!editing || date !== editing.date) return hours;
+  return hours.map((st, i) => {
+    const h = info.open + i;
+    return (h >= editing.startH && h < editing.endH && (st === 'temp' || st === 'booked')) ? 'free' : st;
+  });
+}
+
 /** 前後の2週間（ログイン確認のいらない軽い読み込み） */
 async function moveWeeks(n) {
-  startDate = addDays(startDate, n * DAYS);
-  if (startDate < today) startDate = today;
+  let from = addDays(startDate, n * DAYS);
+  if (from < today) from = today;
   closeDay();
+  await loadFrom(from);
+}
+
+/** 指定した日から2週間分の空き状況を読み込む */
+async function loadFrom(from) {
+  startDate = from;
   setSync('読み込み中…');
   try {
     renderCalendar(await getJson(`${GAS_URL}?action=availability&from=${startDate}&days=${DAYS}`));
@@ -394,7 +427,7 @@ function openDay(date) {
   curDate = date;
   sel = null;
   document.querySelectorAll('.day').forEach((el) => el.classList.toggle('active', el.dataset.date === date));
-  $('day-title').textContent = label(date) + ' の予約';
+  $('day-title').textContent = label(date) + (editing ? ' に変更' : ' の予約');
   $('dayview').classList.remove('hidden');
   renderHours();
   $('dayview').scrollIntoView({ behavior: 'smooth' });
@@ -408,7 +441,7 @@ function closeDay() {
 }
 
 function renderHours() {
-  const hours = dayMap[curDate] || [];
+  const hours = hoursOf(curDate);
   const box = $('hours');
   box.textContent = '';
   hours.forEach((st, i) => {
@@ -441,7 +474,7 @@ function renderHours() {
  * 選択済みの範囲がある状態で押すと、そこから選び直しになる。
  */
 function tapHour(h) {
-  const hours = dayMap[curDate];
+  const hours = hoursOf(curDate);
   const single = sel && sel.end - sel.start === 1;
   if (single && h > sel.start) {
     let ok = true;
@@ -469,7 +502,8 @@ async function submit() {
   if (!curDate || !sel) return;
   if (!idToken) { showMsg('まだ準備中です。少し待ってからもう一度押してください。', true); return; }
   const data = {
-    action: 'reserve',
+    action: editing ? 'modify' : 'reserve',
+    id: editing ? editing.id : undefined,
     date: curDate,
     start: sel.start,
     end: sel.end,
@@ -484,22 +518,70 @@ async function submit() {
     return;
   }
   const btn = $('f-submit');
+  const wasEditing = !!editing;
   btn.disabled = true;
   btn.textContent = '送信中…';
   try {
     const j = await post(data);
-    closeDay();
+    if (wasEditing) stopEdit(); else closeDay();
     $('f-note').value = '';
     applyState(j.state);
-    showMsg(`仮予約を受け付けました。\n予約番号：${j.id}\n${label(data.date)} ${hh(data.start)}〜${hh(data.end)}\n確定したら公式LINEでお知らせします。`);
+    const when = `${label(data.date)} ${hh(data.start)}〜${hh(data.end)}`;
+    if (!wasEditing) {
+      showMsg(`仮予約を受け付けました。\n予約番号：${j.id}\n${when}\n確定したら公式LINEでお知らせします。`);
+    } else if (j.timeChanged) {
+      showMsg(`予約を変更しました。\n予約番号：${j.id}\n${when}\n日時が変わったため「仮予約」に戻りました。確定したら公式LINEでお知らせします。`);
+    } else {
+      showMsg(`予約の内容を変更しました。\n予約番号：${j.id}\n${when}（${j.status}のまま）`);
+    }
   } catch (e) {
     showMsg(e.message, true);
-    sel = null;
+    if (!wasEditing) sel = null;
     refresh();
   } finally {
     btn.disabled = false;
-    btn.textContent = '仮予約する';
+    btn.textContent = editing ? '変更する' : '仮予約する';
   }
+}
+
+// ---- 自分の予約の変更 ----
+async function startEdit(r) {
+  if (!idToken || r.startH == null) { showMsg('最新の内容を読み込み中です。少し待ってからもう一度押してください。', true); return; }
+  clearMsg();
+  editing = { id: r.id, date: r.date, startH: Number(r.startH), endH: Number(r.endH) };
+  $('f-name').value = r.name || '';
+  $('f-purpose').value = r.purpose || '';
+  $('f-people').value = r.people || '';
+  $('f-phone').value = r.phone || '';
+  $('f-note').value = r.note || '';
+  $('f-submit').textContent = '変更する';
+  $('edit-what').textContent = `予約番号 ${r.id}（${label(r.date)} ${r.start}〜${r.end}）`;
+  $('edit-bar').classList.remove('hidden');
+  markEditing();
+  // 予約の日が今の一覧に入っていなければ、その日から読み込む
+  if (!dayMap[r.date]) await loadFrom(r.date < today ? today : r.date);
+  else if (lastAvail) renderCalendar(lastAvail); // 変更中の予約の日を押せるように描き直す
+  if (!editing || !dayMap[r.date]) return;
+  openDay(r.date);
+  sel = { start: editing.startH, end: editing.endH };
+  renderHours();
+}
+
+function stopEdit() {
+  editing = null;
+  $('edit-bar').classList.add('hidden');
+  $('f-submit').textContent = '仮予約する';
+  ['f-purpose', 'f-people', 'f-note'].forEach((id) => { $(id).value = ''; });
+  closeDay();
+  markEditing();
+  if (lastAvail) renderCalendar(lastAvail);
+}
+
+/** 「わたしの予約」で、変更中の予約に色をつける */
+function markEditing() {
+  document.querySelectorAll('.mine-item').forEach((el) => {
+    el.classList.toggle('editing', !!editing && el.dataset.id === editing.id);
+  });
 }
 
 // ---- わたしの予約 ----
@@ -516,12 +598,20 @@ function renderMine(list) {
     badge.className = 'badge ' + (r.status === '確定' ? 'ok' : 'temp');
     badge.textContent = r.status;
     text.appendChild(badge);
+    item.dataset.id = r.id;
+    const edit = document.createElement('button');
+    edit.textContent = '変更';
+    edit.onclick = () => startEdit(r);
     const btn = document.createElement('button');
     btn.textContent = '取り消す';
     btn.onclick = () => cancelReservation(r.id, btn);
-    item.append(text, btn);
+    const btns = document.createElement('div');
+    btns.className = 'btns';
+    btns.append(edit, btn);
+    item.append(text, btns);
     box.appendChild(item);
   });
+  markEditing();
 }
 
 async function cancelReservation(id, btn) {
@@ -536,6 +626,7 @@ async function cancelReservation(id, btn) {
   btn.disabled = true;
   try {
     const j = await post({ action: 'cancel', id });
+    if (editing && editing.id === id) stopEdit();
     applyState(j.state);
     showMsg('予約を取り消しました。');
   } catch (e) {
@@ -814,7 +905,8 @@ function setupEvents() {
   setFontSize(currentFontSize());
   $('prev').onclick = () => moveWeeks(-1);
   $('next').onclick = () => moveWeeks(1);
-  $('day-close').onclick = closeDay;
+  $('day-close').onclick = () => { if (editing) stopEdit(); else closeDay(); };
+  $('edit-stop').onclick = stopEdit;
   $('f-submit').onclick = submit;
   $('tab-print').onclick = () => { fillMonths(); switchTab('print'); };
   $('p-submit').onclick = makePdf;
